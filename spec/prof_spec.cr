@@ -256,7 +256,7 @@ describe Prof do
 
     it "#top results are sorted hottest first" do
       report = Prof.profile(interval: 1.millisecond) { busy_outer }
-      counts = report.top(10).map { |(_, c)| c }
+      counts = report.top(10).map(&.last)
       counts.should eq(counts.sort.reverse!)
     end
 

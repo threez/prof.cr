@@ -49,7 +49,7 @@ module Prof
       private def self.install_fault_guard : Nil
         act = LibC::Sigaction.new
         act.sa_flags = LibC::SA_SIGINFO
-        act.sa_sigaction = ->(sig : Int32, _info : LibC::SiginfoT*, _ctx : Void*) {
+        act.sa_sigaction = ->(_sig : Int32, _info : LibC::SiginfoT*, _ctx : Void*) {
           LibC.siglongjmp(pointerof(@@fault_jmpbuf), 1)
         }
         LibC.sigaction(LibC::SIGSEGV, pointerof(act), pointerof(@@fault_old_segv))
@@ -104,7 +104,7 @@ module Prof
       # original code only compiled on Darwin; relying on .new is portable.
       act.sa_flags = LibC::SA_RESTART | LibC::SA_SIGINFO
       # Non-capturing lambda: @@vars are static globals, no closure needed.
-      act.sa_sigaction = ->(sig : Int32, _info : LibC::SiginfoT*, _ctx : Void*) {
+      act.sa_sigaction = ->(_sig : Int32, _info : LibC::SiginfoT*, _ctx : Void*) {
         idx = @@count
         return if idx >= @@max_samples
         slot = @@frames_buf + idx.to_i64 * @@max_depth
