@@ -14,6 +14,7 @@ require "./c/itimer"
 {% end %}
 {% if flag?(:freebsd) && flag?(:x86_64) %}
   require "./c/setjmp"
+  require "./c/context_unwind"
 {% end %}
 
 module Prof
@@ -25,17 +26,21 @@ module Prof
     @@max_samples : Int32 = 0
     @@max_depth : Int32 = 0
     @@old_action = LibC::Sigaction.new
-    # Callback state for _Unwind_Backtrace (FreeBSD and other non-Linux non-Darwin platforms).
+    # SIGPROF is process-directed: the kernel may deliver it to any thread,
+    # including Boehm GC's marker threads and Crystal's SYSMON, and it is only
+    # masked in the thread that is handling it. All handler state here is
+    # global, so a thread that finds another one sampling drops its sample.
+    @@sampling = Atomic(Int32).new(0)
+    # Callback state for _Unwind_Backtrace (FreeBSD/x86_64 and platforms without backtrace(3)).
     # Class vars make the inner lambda non-capturing (async-signal-safe).
     @@cb_slot : UInt64* = Pointer(UInt64).null
     @@cb_n : Int32 = 0
 
     {% if flag?(:freebsd) && flag?(:x86_64) %}
       # See c/setjmp.cr's own header comment for the full story this
-      # supports: FreeBSD's libexecinfo backtrace() is itself implemented
-      # via libgcc's _Unwind_Backtrace, which can SIGSEGV/SIGBUS when a
+      # supports: libgcc's _Unwind_Backtrace can SIGSEGV/SIGBUS when a
       # SIGPROF sample interrupts Boehm GC activity mid-collection. These
-      # bracket ONE backtrace() attempt at a time (installed right before
+      # bracket ONE unwind attempt at a time (installed right before
       # calling it, restored right after) with a temporary fault handler
       # that recovers via siglongjmp instead of crashing -- narrower than
       # installing it for the whole profiling session, so a genuine,
@@ -61,18 +66,30 @@ module Prof
         LibC.sigaction(LibC::SIGBUS, pointerof(@@fault_old_bus), nil)
       end
 
-      # Calls backtrace(3) with the fault guard active; returns 0 (an
-      # empty, discarded sample — see the sa_sigaction body's own `n = 0`
-      # default) instead of the real frame count if a SIGSEGV/SIGBUS fired
-      # during this specific attempt.
-      private def self.guarded_backtrace(slot : UInt64*, max_depth : Int32) : Int32
+      # Captures the stack interrupted by the signal (see c/context_unwind.cr)
+      # with the fault guard active; returns 0 (an empty sample, discarded by
+      # the resolver) instead of the real frame count if a SIGSEGV/SIGBUS
+      # fired during this specific attempt.
+      private def self.guarded_unwind(slot : UInt64*, ucontext : Void*) : Int32
+        @@cb_slot = slot
+        @@cb_n = 0
+        ContextUnwind.pc(ucontext).value &+= 1 # see ContextUnwind.pc
         install_fault_guard
         n = if LibC.sigsetjmp(pointerof(@@fault_jmpbuf), 1) == 0
-              LibExecinfo.backtrace(slot.as(Pointer(Pointer(Void))), max_depth)
+              ContextUnwind.unwind(->(ctx : LibUnwind::Context, _arg : Void*) : LibUnwind::ReasonCode {
+                return LibUnwind::ReasonCode::NORMAL_STOP if @@cb_n >= @@max_depth
+                @@cb_slot[@@cb_n] = LibUnwind.get_ip(ctx).to_u64
+                @@cb_n += 1
+                LibUnwind::ReasonCode::NO_REASON
+              }, ucontext)
+              # Frame 1 is the interrupted PC, incremented above.
+              slot[1] &-= 1 if @@cb_n > 1
+              @@cb_n
             else
               0
             end
         restore_fault_guard
+        ContextUnwind.pc(ucontext).value &-= 1
         n
       end
     {% end %}
@@ -104,9 +121,13 @@ module Prof
       # original code only compiled on Darwin; relying on .new is portable.
       act.sa_flags = LibC::SA_RESTART | LibC::SA_SIGINFO
       # Non-capturing lambda: @@vars are static globals, no closure needed.
-      act.sa_sigaction = ->(_sig : Int32, _info : LibC::SiginfoT*, _ctx : Void*) {
+      act.sa_sigaction = ->(_sig : Int32, _info : LibC::SiginfoT*, ucontext : Void*) {
+        return unless @@sampling.swap(1) == 0
         idx = @@count
-        return if idx >= @@max_samples
+        if idx >= @@max_samples
+          @@sampling.set(0)
+          return
+        end
         slot = @@frames_buf + idx.to_i64 * @@max_depth
 
         # n is pre-declared so the type system sees it as Int32 after both branches.
@@ -120,17 +141,14 @@ module Prof
           # both.
           n = LibExecinfo.backtrace(slot.as(Pointer(Pointer(Void))), @@max_depth)
         {% elsif flag?(:freebsd) && flag?(:x86_64) %}
-          # FreeBSD's own libexecinfo backtrace() IS implemented via
-          # _Unwind_Backtrace internally (confirmed empirically -- its own
-          # crash trace shows backtrace() calling straight into it), so it
-          # needs the same fault-guard treatment as the LibUnwind path
-          # below, not the plain call darwin/linux get above.
-          n = guarded_backtrace(slot, @@max_depth)
+          # backtrace(3) cannot get past the signal trampoline on FreeBSD
+          # 15.2, so unwind from the interrupted context instead.
+          # Frames: [0] ContextUnwind.unwind, [1+] user code (SKIP = 1).
+          n = guarded_unwind(slot, ucontext)
         {% elsif flag?(:freebsd) %}
           # FreeBSD on an arch this project hasn't verified sigjmp_buf's
-          # layout for yet (see c/setjmp.cr's own comment) -- same call as
-          # the verified x86_64 case above, just without the fault guard;
-          # no worse than every platform's behavior before this fix.
+          # or ucontext_t's layout for yet (see c/setjmp.cr's own comment) --
+          # plain backtrace(3), without the fault guard.
           n = LibExecinfo.backtrace(slot.as(Pointer(Pointer(Void))), @@max_depth)
         {% else %}
           # Solaris and other non-Linux non-Darwin non-FreeBSD platforms.
@@ -150,6 +168,7 @@ module Prof
 
         @@depths_buf[idx] = n
         @@count = idx + 1
+        @@sampling.set(0)
       }
       LibC.sigaction(LibC::SIGPROF, pointerof(act), pointerof(@@old_action))
 
@@ -162,17 +181,29 @@ module Prof
       LibC.setitimer(LibC::ITIMER_PROF, pointerof(itv), nil)
     end
 
-    # Stops the timer and restores the previous signal handler.
+    # Stops the timer and restores the previous signal handler, if there was one.
     # Returns the raw buffers for the caller to process and free.
     def self.stop : {UInt64*, Int32*, Int32, Int32}
       zero = LibC::Itimerval.new
       LibC.setitimer(LibC::ITIMER_PROF, pointerof(zero), nil)
-      LibC.sigaction(LibC::SIGPROF, pointerof(@@old_action), nil)
+      # A SIGPROF generated just before the timer was disarmed can still arrive,
+      # and the default action (SIG_DFL, a null pointer) terminates the process.
+      # In that case keep our handler installed, which does nothing from here on.
+      unless @@old_action.sa_sigaction.pointer.null?
+        LibC.sigaction(LibC::SIGPROF, pointerof(@@old_action), nil)
+      end
 
+      # Wait for a handler still running on another thread; the caller frees
+      # the buffers. max_samples = 0 turns any later handler into a no-op.
+      until @@sampling.swap(1) == 0
+        Intrinsics.pause
+      end
       result = {@@frames_buf, @@depths_buf, @@count, @@max_depth}
+      @@max_samples = 0
       @@frames_buf = Pointer(UInt64).null
       @@depths_buf = Pointer(Int32).null
       @@count = 0
+      @@sampling.set(0)
       result
     end
   end

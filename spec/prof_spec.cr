@@ -17,8 +17,10 @@ end
 
 describe Prof::Resolver do
   describe "SKIP" do
-    it "is 3 on Darwin, Linux/glibc, and FreeBSD; 2 on other platforms" do
-      {% if flag?(:darwin) || flag?(:linux) || flag?(:freebsd) %}
+    it "is 1 on FreeBSD/x86_64; 3 on Darwin, Linux/glibc, and other FreeBSD; 2 elsewhere" do
+      {% if flag?(:freebsd) && flag?(:x86_64) %}
+        Prof::Resolver::SKIP.should eq(1)
+      {% elsif flag?(:darwin) || flag?(:linux) || flag?(:freebsd) %}
         Prof::Resolver::SKIP.should eq(3)
       {% else %}
         Prof::Resolver::SKIP.should eq(2)
@@ -26,7 +28,7 @@ describe Prof::Resolver do
     end
   end
 
-  {% if flag?(:darwin) || flag?(:linux) %}
+  {% if flag?(:darwin) || flag?(:linux) || flag?(:freebsd) %}
     describe ".clean_name" do
       it "strips macOS leading columns and trailing offset" do
         Prof::Resolver.clean_name("1   mybinary   0xDEADBEEF   my_func + 42").should eq("my_func")
@@ -34,6 +36,14 @@ describe Prof::Resolver do
 
       it "strips Linux parens and address suffix" do
         Prof::Resolver.clean_name("mybinary(my_func+0x10) [0xDEAD]").should eq("my_func")
+      end
+
+      it "strips FreeBSD address, offset, and binary path" do
+        Prof::Resolver.clean_name("0x2bee83 <my_func+0x10> at /path/to/bin").should eq("my_func")
+      end
+
+      it "strips the FreeBSD format around generic method names" do
+        Prof::Resolver.clean_name("0x2bee83 <*leaf<UInt64>:UInt64+0x23> at /path/to/bin").should eq("*leaf<UInt64>:UInt64")
       end
 
       it "handles Crystal generic type names with parens" do
@@ -93,9 +103,10 @@ describe Prof do
       it "located frames carry a non-empty .cr file path and positive line number" do
         report = Prof.profile(interval: 1.millisecond) { busy_outer }
         located = report.samples.flatten.select(&.file)
-        located.size.should be > 0
+        # C runtime frames (e.g. _start in crt1_s.S) may be located as well.
+        located.any?(&.file.try(&.ends_with?(".cr"))).should be_true
         located.each do |frame|
-          frame.file.try(&.should(end_with(".cr")))
+          frame.file.should_not eq("")
           (frame.line || 0).should be > 0
         end
       end
@@ -114,6 +125,23 @@ describe Prof do
       report.samples.each do |stack|
         stack.each(&.address.should_not(eq(0_u64)))
       end
+    end
+
+    it "captures the whole call chain, callee before caller" do
+      report = Prof.profile(interval: 1.millisecond) { busy_outer }
+      chained = report.samples.any? do |stack|
+        inner = stack.index(&.name.includes?("busy_inner"))
+        outer = stack.index(&.name.includes?("busy_outer"))
+        inner && outer && inner < outer && outer < stack.size - 1
+      end
+      chained.should be_true
+    end
+
+    it "rarely loses the callers of an interrupted function" do
+      report = Prof.profile(interval: 1.millisecond) { busy_outer }
+      inner = report.samples.select(&.any?(&.name.includes?("busy_inner")))
+      complete = inner.count(&.any?(&.name.includes?("busy_outer")))
+      complete.should be >= (inner.size * 0.9)
     end
 
     it "re-raises exceptions and leaves the profiler stopped" do
