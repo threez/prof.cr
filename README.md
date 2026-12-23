@@ -11,7 +11,7 @@ stopping, addresses are resolved to symbol names and the result is a
 - **macOS** — `backtrace(3)` (libSystem) / `backtrace_symbols(3)` — full Crystal method names
 - **Linux (glibc)** — `backtrace(3)` (glibc) / `backtrace_symbols(3)` — full Crystal method names
 - **Linux (musl)** — **not supported**
-- **FreeBSD** — libunwind / `dladdr(3)` — type name only
+- **FreeBSD** — `_Unwind_Backtrace` (x86_64) or `backtrace(3)` (other architectures) / `backtrace_symbols(3)` (libexecinfo)
 - **Solaris** — libunwind / `dladdr(3)` — type name only
 - **QNX** — libunwind / `dladdr(3)` — type name only
 - **HP-UX** — libunwind / `dladdr(3)` — type name only
@@ -24,7 +24,8 @@ does not accumulate samples.
 ### No extra dependencies
 
 macOS (libSystem) and Linux/glibc (glibc) provide `backtrace(3)` out of the
-box. FreeBSD and other platforms use Crystal's bundled LLVM libunwind. No
+box. FreeBSD uses libgcc_s and libexecinfo from the base system, and other
+platforms use Crystal's `LibUnwind` bindings. No
 extra packages are needed on any supported platform.
 
 musl libc is **not supported**: musl ≤1.2.5 provides no `backtrace(3)`, and
@@ -109,13 +110,19 @@ Both methods also accept an `IO` instead of a path.
 2. On each `SIGPROF`, the handler captures the current call stack into the
    pre-allocated buffer — no heap allocation, no Crystal runtime calls:
    - **macOS / Linux+glibc**: calls `backtrace(3)` from libSystem / glibc.
-   - **FreeBSD / others**: calls `_Unwind_Backtrace` via Crystal's stdlib
-     `LibUnwind` bindings.
-3. `Prof.stop` disarms the timer, restores the previous signal handler, then
-   resolves the captured addresses to symbol strings:
-   - **macOS / Linux+glibc**: `backtrace_symbols(3)` in a single batch call;
-     first 3 frames (backtrace call, signal handler, OS trampoline) are discarded.
-   - **FreeBSD / others**: `dladdr(3)` per address, returning `sym+0xoffset`; first
+   - **FreeBSD (x86_64)**: calls `_Unwind_Backtrace` starting from the interrupted
+     context passed to the handler, bypassing the kernel's signal trampoline.
+   - **Others**: calls `_Unwind_Backtrace` via Crystal's stdlib `LibUnwind`
+     bindings.
+
+   If several threads are signalled at once, only one of them records a sample.
+3. `Prof.stop` disarms the timer, restores the previous signal handler (if there
+   was one), then resolves the captured addresses to symbol strings:
+   - **macOS / Linux+glibc**: `backtrace_symbols(3)` in a single batch call; the
+     profiler's own leading frames (signal handler, OS trampoline) are discarded.
+   - **FreeBSD (x86_64)**: `backtrace_symbols(3)`; the first frame (the unwind
+     helper) is discarded.
+   - **Others**: `dladdr(3)` per address, returning `sym+0xoffset`; first
      2 frames (signal handler, OS trampoline) are discarded.
 4. Symbols are parsed into `Prof::Frame` structs and wrapped in a `Prof::Report`.
 

@@ -7,10 +7,12 @@ require "c/dlfcn"
 module Prof
   # :nodoc:
   module Resolver
-    {% if flag?(:darwin) || flag?(:linux) || flag?(:freebsd) %}
-      SKIP = 3 # backtrace() itself + signal handler + OS trampoline
+    {% if flag?(:freebsd) && flag?(:x86_64) %}
+      SKIP = 1 # ContextUnwind.unwind (which steps straight into the interrupted code)
+    {% elsif flag?(:freebsd) %}
+      SKIP = 3 # signal handler + libthr's handler wrapper + OS trampoline
     {% else %}
-      SKIP = 2 # signal handler + OS trampoline (libunwind starts inside the handler)
+      SKIP = 2 # signal handler + OS trampoline (backtrace() omits itself)
     {% end %}
 
     def self.resolve(
@@ -123,8 +125,9 @@ module Prof
         name = if raw =~ /^\d+\s+\S+\s+0x\S+\s+(.+)$/
                  # macOS: strip leading columns
                  $~[1]
-               elsif raw =~ /^0x\S+\s+<([^>]+)>\s+at\s+\S+$/
-                 # FreeBSD: extract the "sym+0xOFF" (or bare "sym") from <...>
+               elsif raw =~ /^0x\S+\s+<(.+)>\s+at\s+\S.*$/
+                 # FreeBSD: extract the "sym+0xOFF" (or bare "sym") from <...>;
+                 # Crystal generics put "<" and ">" inside sym as well.
                  $~[1]
                elsif raw.ends_with?("]") && (bi = raw.rindex(" ["))
                  # Linux: strip " [0xADDR]" suffix then extract symbol from parens.

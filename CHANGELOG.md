@@ -7,6 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.4] - 2026-12-23
+
+### Fixed
+
+- Profiling on FreeBSD 15.2 (x86_64) returned no samples because the system
+  unwinder can no longer step through the kernel's signal trampoline. Stacks are
+  now unwound directly from the interrupted context.
+- Crash and corrupted stacks when `SIGPROF` was delivered to several threads at
+  once (e.g. Boehm GC marker threads). Overlapping samples are now dropped.
+- `Prof.stop` could terminate the process with "Profiling timer expired" when a
+  last `SIGPROF` arrived after the default signal action had been restored.
+- On Linux and macOS the interrupted function itself was missing from every stack, so its
+  time was attributed to its caller.
+- Generic method names on FreeBSD kept their address and offset, which split one
+  function into many entries in reports.
+
 ## [0.2.1] - 2026-10-11
 
 ### Changed
