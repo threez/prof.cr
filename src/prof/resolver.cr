@@ -9,7 +9,9 @@ module Prof
   module Resolver
     {% if flag?(:freebsd) && flag?(:x86_64) %}
       SKIP = 1 # ContextUnwind.unwind (which steps straight into the interrupted code)
-    {% elsif flag?(:darwin) || flag?(:linux) || flag?(:freebsd) %}
+    {% elsif flag?(:linux) %}
+      SKIP = 2 # signal handler + OS trampoline (glibc's backtrace() omits itself)
+    {% elsif flag?(:darwin) || flag?(:freebsd) %}
       SKIP = 3 # backtrace() itself + signal handler + OS trampoline
     {% else %}
       SKIP = 2 # signal handler + OS trampoline (libunwind starts inside the handler)

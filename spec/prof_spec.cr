@@ -17,10 +17,10 @@ end
 
 describe Prof::Resolver do
   describe "SKIP" do
-    it "is 1 on FreeBSD/x86_64; 3 on Darwin, Linux/glibc, and other FreeBSD; 2 elsewhere" do
+    it "is 1 on FreeBSD/x86_64; 3 on Darwin and other FreeBSD; 2 elsewhere" do
       {% if flag?(:freebsd) && flag?(:x86_64) %}
         Prof::Resolver::SKIP.should eq(1)
-      {% elsif flag?(:darwin) || flag?(:linux) || flag?(:freebsd) %}
+      {% elsif flag?(:darwin) || flag?(:freebsd) %}
         Prof::Resolver::SKIP.should eq(3)
       {% else %}
         Prof::Resolver::SKIP.should eq(2)
@@ -134,7 +134,10 @@ describe Prof do
         outer = stack.index(&.name.includes?("busy_outer"))
         inner && outer && inner < outer && outer < stack.size - 1
       end
-      chained.should be_true
+      unless chained
+        stacks = report.samples.map(&.first(5).map(&.name).join(" < ")).tally
+        fail "no complete call chain in: #{stacks.to_a.sort_by { |(_, count)| -count }.first(5)}"
+      end
     end
 
     it "rarely loses the callers of an interrupted function" do

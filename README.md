@@ -118,8 +118,8 @@ Both methods also accept an `IO` instead of a path.
    If several threads are signalled at once, only one of them records a sample.
 3. `Prof.stop` disarms the timer, restores the previous signal handler (if there
    was one), then resolves the captured addresses to symbol strings:
-   - **macOS / Linux+glibc**: `backtrace_symbols(3)` in a single batch call;
-     first 3 frames (backtrace call, signal handler, OS trampoline) are discarded.
+   - **macOS / Linux+glibc**: `backtrace_symbols(3)` in a single batch call; the
+     profiler's own leading frames (signal handler, OS trampoline) are discarded.
    - **FreeBSD (x86_64)**: `backtrace_symbols(3)`; the first frame (the unwind
      helper) is discarded.
    - **Others**: `dladdr(3)` per address, returning `sym+0xoffset`; first
