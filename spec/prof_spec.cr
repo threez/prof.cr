@@ -17,10 +17,10 @@ end
 
 describe Prof::Resolver do
   describe "SKIP" do
-    it "is 1 on FreeBSD/x86_64; 3 on Darwin and other FreeBSD; 2 elsewhere" do
+    it "is 1 on FreeBSD/x86_64; 3 on other FreeBSD; 2 elsewhere" do
       {% if flag?(:freebsd) && flag?(:x86_64) %}
         Prof::Resolver::SKIP.should eq(1)
-      {% elsif flag?(:darwin) || flag?(:freebsd) %}
+      {% elsif flag?(:freebsd) %}
         Prof::Resolver::SKIP.should eq(3)
       {% else %}
         Prof::Resolver::SKIP.should eq(2)
@@ -138,6 +138,12 @@ describe Prof do
         stacks = report.samples.map(&.first(5).map(&.name).join(" < ")).tally
         fail "no complete call chain in: #{stacks.to_a.sort_by { |(_, count)| -count }.first(5)}"
       end
+    end
+
+    it "does not report the profiler's own frames" do
+      report = Prof.profile(interval: 1.millisecond) { busy_outer }
+      names = report.samples.flat_map(&.map(&.name)).uniq!
+      names.select(&.matches?(/sigtramp|restore_rt|SiginfoT|ContextUnwind/)).should be_empty
     end
 
     it "rarely loses the callers of an interrupted function" do

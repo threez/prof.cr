@@ -18,7 +18,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   once (e.g. Boehm GC marker threads). Overlapping samples are now dropped.
 - `Prof.stop` could terminate the process with "Profiling timer expired" when a
   last `SIGPROF` arrived after the default signal action had been restored.
-- On Linux the interrupted function itself was missing from every stack, so its
+- On Linux and macOS the interrupted function itself was missing from every stack, so its
   time was attributed to its caller.
 - Generic method names on FreeBSD kept their address and offset, which split one
   function into many entries in reports.
