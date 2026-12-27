@@ -140,6 +140,15 @@ module Prof
           # Not formally async-signal-safe but avoids malloc in practice on
           # both.
           n = LibExecinfo.backtrace(slot.as(Pointer(Pointer(Void))), @@max_depth)
+          {% if flag?(:darwin) && flag?(:aarch64) %}
+            # Behind the trampoline, macOS puts the link register (the caller)
+            # where the interrupted function belongs. Take that function from the
+            # context: ucontext_t.uc_mcontext (offset 48) -> __ss.__pc (offset 272).
+            if n > Resolver::SKIP
+              mcontext = (ucontext.as(UInt8*) + 48).as(UInt8**).value
+              slot[Resolver::SKIP] = (mcontext + 272).as(UInt64*).value
+            end
+          {% end %}
         {% elsif flag?(:freebsd) && flag?(:x86_64) %}
           # backtrace(3) cannot get past the signal trampoline on FreeBSD
           # 15.2, so unwind from the interrupted context instead.
