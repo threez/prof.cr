@@ -172,6 +172,16 @@ describe Prof do
       report.total_samples.should be <= 3
     end
 
+    it "samples at intervals of a second and more" do
+      report = Prof.profile(interval: 1.second) do
+        start = Process.times.utime
+        while Process.times.utime - start < 1.2
+          busy_inner
+        end
+      end
+      report.total_samples.should be > 0
+    end
+
     it "Report#interval reflects the configured interval via .profile" do
       report = Prof.profile(interval: 3.milliseconds) { busy_outer }
       report.interval.should eq(3.milliseconds)

@@ -173,8 +173,9 @@ module Prof
       LibC.sigaction(LibC::SIGPROF, pointerof(act), pointerof(@@old_action))
 
       tv = LibC::Timeval.new
-      tv.tv_sec = 0
-      tv.tv_usec = interval_us
+      # setitimer(2) rejects a tv_usec of a second or more.
+      tv.tv_sec = interval_us // 1_000_000
+      tv.tv_usec = interval_us % 1_000_000
       itv = LibC::Itimerval.new
       itv.it_interval = tv
       itv.it_value = tv
