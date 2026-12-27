@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.5] - 2026-12-27
+
+### Fixed
+
+- An `interval` of one second or more collected no samples, because the kernel
+  rejected the timer value.
+
 ## [0.2.4] - 2026-12-23
 
 ### Fixed

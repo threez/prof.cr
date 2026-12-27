@@ -1,0 +1,23 @@
+name: macOS
+
+# prof has macOS-only code (libSystem backtrace, symbol format, executable
+# lookup) that Linux cannot cover. It is a separate workflow because GitHub's
+# macOS runners are often unavailable, and that should not turn CI red.
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  test:
+    name: Test (macOS)
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: crystal-lang/install-crystal@v1
+        with:
+          crystal: 1.22.3
+      - run: shards install
+      - name: Run specs
+        run: crystal spec --order=random
